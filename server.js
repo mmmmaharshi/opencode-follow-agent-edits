@@ -2,7 +2,7 @@
 // through the same metadata.files path as edit/write tools.
 
 import { Plugin } from "@opencode/plugin";
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { createFileDiff, resolveCandidate, shellPathCandidates } from "./shell-diff.js";
 
@@ -11,8 +11,12 @@ const MAX_FILES = 64;
 
 async function readSnapshot(abs) {
     try {
+        const info = await stat(abs);
+        if (!info.isFile() || info.size > MAX_FILE_BYTES) {
+            return { ok: false };
+        }
         const data = await readFile(abs);
-        if (data.byteLength > MAX_FILE_BYTES || data.includes(0)) {
+        if (data.includes(0)) {
             return { ok: false };
         }
         return { ok: true, text: data.toString("utf8") };
