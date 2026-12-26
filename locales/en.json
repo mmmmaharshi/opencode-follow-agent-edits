@@ -1,6 +1,6 @@
 {
   "pill.follow": "Follow Agent",
-  "pill.following": "Follow Agent",
+  "pill.following": "Following Agent",
   "pill.title.off": "Follow the agent's edits: open each edited file at the edited lines",
   "pill.title.on": "Following the agent's edits. Click to stop.",
   "command.toggle": "Toggle follow agent edits",
