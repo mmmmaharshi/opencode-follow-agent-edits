@@ -3,9 +3,8 @@ id = "opencode-follow-agent-edits"
 name = "OpenCode Follow Agent Edits"
 version = "1.0.0"
 contract = "1.22"
-description = "Follow the agent's file edits in the side panel, scrolled to and highlighting the edited lines"
+description = "Follow the agent's file edits in the side panel with native diffs"
 entry = "init.js"
-capabilities = ["process"]
 
 [[stores]]
 name = "enabled"

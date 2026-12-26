@@ -1,14 +1,10 @@
 {
   "pill.follow": "Follow Agent",
   "pill.following": "Following Agent",
-  "pill.title.off": "Follow the agent's edits: open each edited file at the edited lines",
+  "pill.title.off": "Follow the agent's edits: show each edited file's changes in the side panel",
   "pill.title.on": "Following the agent's edits. Click to stop.",
   "command.toggle": "Toggle follow agent edits",
-  "command.description": "Open each file the agent edits in the side panel, scrolled to and highlighting the edited lines",
+  "command.description": "Show each file the agent edits as a diff in the side panel",
   "panel.title": "Follow",
-  "panel.waiting": "Waiting for the agent to edit a file.",
-  "panel.line": "Line {{line}}",
-  "panel.live": "Live",
-  "panel.lines": "{{start}}\u2013{{end}}",
-  "panel.deleted": "File deleted."
+  "panel.waiting": "Waiting for the agent to edit a file."
 }

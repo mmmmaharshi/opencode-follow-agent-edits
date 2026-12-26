@@ -1,6 +1,6 @@
 # OpenCode Follow Agent Edits
 
-An OpenCode Desktop plugin that follows the agent's file edits live in the session side panel.
+An OpenCode Desktop plugin that follows the agent's file edits live in the session side panel, using the host's native diff engine and `ui.diffView`.
 
 ## Features
 
@@ -8,20 +8,12 @@ An OpenCode Desktop plugin that follows the agent's file edits live in the sessi
   - Off: **Follow Agent**
   - On: **Following Agent** (accent tone + bullseye icon)
   - Tooltip and the **Toggle follow agent edits** command show the action for the current session.
-- **Live file diffs** in the **Follow** side-panel tab:
-  - Shows the edited file path, `+N -M` totals, and `Line N` / line range in the header.
-  - Token-level code changes animate with host presence transitions (`slide-*`, `spring:0.3:0`).
-  - Added rows slide in; removed rows slide out; modified rows morph tokens and layout.
-  - Switching files uses the host's slide transition (`slide-left` / `slide-right` on `spring:0.3:0`).
-  - Uses `ui.virtualList` with `scrollToIndex` to scroll to the changed row.
-  - Lightweight syntax coloring for keywords, strings, numbers, comments, and function/type names.
-- **Edit sources**:
-  - `edit` tool: parses the tool's unified diff patch.
-  - `write` tool and shell writes: diffs against the previous file content (snapshotted before the tool runs, or the last text seen).
-  - Shell writes detected: `>`, `>>`, heredocs, `tee`, `sed -i`, `cp`/`mv` destinations, Python `open(..., "w")` and `Path.write_text`.
-  - Shell deletions: `rm` shows a deletion diff (or "File deleted.").
+- **Live diffs** in the **Follow** side-panel tab:
+  - Native hunk layout, syntax highlighting, intraline diffs, file headers, and `+N -M` totals.
+  - Built from the `files` metadata that the `edit`, `write`, and `apply_patch` tools return with each result.
+  - Shows every file a multi-file tool call changed, starting at the first changed hunk.
 - **Scope**: follows edits in the routed session and its subagent sessions.
-- **Fully off when toggled off**: closes the Follow panel and disables all event handling, file reads, and diff updates for that session.
+- **Fully off when toggled off**: closes the Follow panel and releases its diff documents.
 
 ## Install
 
@@ -38,31 +30,26 @@ Requires OpenCode Desktop supporting plugin contract `1.22` (OpenCode 2.6.x).
 ## Usage
 
 1. Click the **Follow Agent** pill above the composer for the session you want to follow, or run **Toggle follow agent edits** from the command palette.
-2. The **Follow** panel opens in the side region.
-3. Edit files through the agent; the panel updates the diff live.
-4. Click **Following Agent** to stop and close the panel.
+2. Edit files through the agent; the **Follow** panel updates the native diff live.
+3. Click **Following Agent** to stop and close the panel.
 
 ## Permissions
 
-- `plugin.toml` declares the `process` capability.
-- The plugin runs `head -c 4194304 -- <path>` to read target files (including files outside the workspace, such as `/tmp`) for diffing.
-- No network access, no workspace writes, no terminal control.
+- No privileged capabilities: no process spawning, network access, workspace writes, or terminal control.
+- Diff documents are built in memory from the tool result metadata.
 
 ## Limits
 
-- File reads are capped at 4 MB; larger files are truncated.
-- Shell write detection is pattern-based. Writes from arbitrary compilers/scripts not matching the patterns above are not detected.
-- Syntax coloring is heuristic, not a full parser; block comments are only tracked within a line.
-- Scroll-to-edit uses native `scrollToIndex`; re-editing the same row after manually scrolling away may not scroll back if the index value is unchanged.
-- First-touch baseline snapshots are best-effort reads started when `session.tool.called` fires; a race can still fall back to an empty diff base.
+- Follows file tools that report `metadata.files` (`edit`, `write`, `apply_patch`). Writes made only through shell commands or arbitrary scripts are not followed.
+- Uses `Diff.FromPatch`, so a tool result's patches are subject to the host limits: 2 MiB per patch, 10,000 lines per file, and 64 files per document. Oversized patches are skipped.
 - No automated tests; built-in desktop plugins are verified by running the app.
 
 ## Layout
 
 ```text
 gui/
-├── plugin.toml       # manifest: id, name, contract, process capability, session store
-├── init.js           # window half: pill, command, panel, watchers, diff/layout rendering
+├── plugin.toml       # manifest: id, name, contract, session store
+├── init.js           # window half: pill, command, panel, tool-result watcher
 ├── locales/en.json   # UI strings
 └── icons/bullseye.svg
 ```
