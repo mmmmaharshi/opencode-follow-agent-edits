@@ -1,4 +1,4 @@
-# OpenCode Desktop Agent Follow
+# OpenCode Follow Agent Edits
 
 A standalone OpenCode Desktop plugin that follows the agent's edits in the session side panel.
 
@@ -11,10 +11,10 @@ A standalone OpenCode Desktop plugin that follows the agent's edits in the sessi
 
 ## Install
 
-Copy this folder into `~/.config/opencode/plugins/opencode-desktop-agent-follow/`, then enable it when OpenCode Desktop asks.
+Copy this folder into `~/.config/opencode/plugins/opencode-follow-agent-edits/`, then enable it when OpenCode Desktop asks.
 
 Or symlink it:
 
 ```sh
-ln -s "$PWD" ~/.config/opencode/plugins/opencode-desktop-agent-follow
+ln -s "$PWD" ~/.config/opencode/plugins/opencode-follow-agent-edits
 ```
