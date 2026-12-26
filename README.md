@@ -10,7 +10,8 @@ An OpenCode Desktop plugin that follows the agent's file edits live in the sessi
   - Tooltip and the **Toggle follow agent edits** command show the action for the current session.
 - **Live diffs** in the **Follow** side-panel tab:
   - Native hunk layout, syntax highlighting, intraline diffs, file headers, and `+N -M` totals.
-  - Built from the `files` metadata that the `edit`, `write`, and `apply_patch` tools return with each result.
+  - Built from the `files` metadata that file tools return with each result.
+  - For file tools whose result has no patch (such as `write` in some hosts), snapshots the file before the tool runs and diffs before/after text.
   - Shows every file a multi-file tool call changed, starting at the first changed hunk.
 - **Scope**: follows edits in the routed session and its subagent sessions.
 - **Fully off when toggled off**: closes the Follow panel and releases its diff documents.
@@ -36,12 +37,13 @@ Requires OpenCode Desktop supporting plugin contract `1.22` (OpenCode 2.6.x).
 ## Permissions
 
 - No privileged capabilities: no process spawning, network access, workspace writes, or terminal control.
-- Diff documents are built in memory from the tool result metadata.
+- Diff documents are built in memory from tool result metadata, or from before/after file text read with `Workspace.ReadFileAsync` (confined to the workspace).
 
 ## Limits
 
-- Follows file tools that report `metadata.files` (`edit`, `write`, `apply_patch`). Writes made only through shell commands or arbitrary scripts are not followed.
-- Uses `Diff.FromPatch`, so a tool result's patches are subject to the host limits: 2 MiB per patch, 10,000 lines per file, and 64 files per document. Oversized patches are skipped.
+- Follows file tools that take a `path` with `content`, `oldString`, or `newString`. Writes made only through shell commands or arbitrary scripts are not followed.
+- Fallback reads are workspace-confined; files outside the workspace need tool result metadata to show.
+- Uses `Diff.FromPatch` and `Diff.FromFiles`, so host limits apply: 2 MiB per patch, 512 KiB and 10,000 lines per file for `FromFiles`, and 64 files per document. Oversized diffs are skipped.
 - No automated tests; built-in desktop plugins are verified by running the app.
 
 ## Layout

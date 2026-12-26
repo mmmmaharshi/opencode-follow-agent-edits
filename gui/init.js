@@ -10,10 +10,15 @@ module.exports = plugin.defineWindow((ctx) => {
     const Server = ctx.GetService("Server");
     const Layout = ctx.GetService("Layout");
     const Diff = ctx.GetService("Diff");
+    const Workspace = ctx.GetService("Workspace");
     const enabled = Store.SessionValue("enabled", false);
     const changed = ctx.CreateSignal();
     // Latest edit per routed session: the native diff document and the first edited path.
     const edits = new Map();
+    // File tools whose result carries no patch: snapshot the file before the tool runs.
+    const calls = new Map();
+    const generations = new Map();
+    let generation = 0;
 
     function clear(sessionId) {
         const state = edits.get(sessionId);
@@ -58,7 +63,33 @@ module.exports = plugin.defineWindow((ctx) => {
         return null;
     }
 
-    function show(sessionId, files) {
+    function begin(sessionId) {
+        generation += 1;
+        generations.set(sessionId, generation);
+        return generation;
+    }
+
+    function apply(sessionId, doc, path) {
+        clear(sessionId);
+        edits.set(sessionId, { doc, path });
+        changed.Fire();
+        Layout.OpenPanel("edits", { sessionId });
+    }
+
+    function readFile(path) {
+        return new Promise((resolve) => {
+            task.spawn(async () => {
+                try {
+                    const res = await Workspace.ReadFileAsync(path);
+                    resolve(res && typeof res.text === "string" ? res.text : null);
+                } catch {
+                    resolve(null);
+                }
+            });
+        });
+    }
+
+    function showPatches(sessionId, files) {
         const patches = [];
         let path = "";
         for (const file of files) {
@@ -70,20 +101,81 @@ module.exports = plugin.defineWindow((ctx) => {
             }
         }
         if (patches.length === 0) {
-            return;
+            return false;
         }
         let doc;
         try {
             doc = Diff.FromPatch(patches.join("\n"));
         } catch (error) {
             console.warn("Follow Agent: could not show diff", error);
+            return false;
+        }
+        begin(sessionId);
+        apply(sessionId, doc, path);
+        return true;
+    }
+
+    // Tools without a patch in their result (such as `write`): diff the file against the
+    // snapshot read when the tool was called.
+    function showFromCall(session, call) {
+        const token = begin(session.id);
+        task.spawn(async () => {
+            let before = await call.before;
+            let after = await readFile(call.path);
+            if (generations.get(session.id) !== token) {
+                return;
+            }
+            if (after === null && typeof call.content === "string") {
+                after = call.content;
+            }
+            const added = before === null && after !== null;
+            const deleted = before !== null && after === null;
+            if (added ? after === "" : deleted ? before === "" : after === null || after === before) {
+                return;
+            }
+            const display = Workspace.Relative(call.path, session.directory) || call.path;
+            const file = { path: display, before: before === null ? "" : before, after: after === null ? "" : after };
+            if (added) {
+                file.status = "added";
+            } else if (deleted) {
+                file.status = "deleted";
+            }
+            let doc;
+            try {
+                doc = Diff.FromFiles([file]);
+            } catch (error) {
+                console.warn("Follow Agent: could not show diff", error);
+                return;
+            }
+            if (generations.get(session.id) !== token) {
+                doc.Close();
+                return;
+            }
+            apply(session.id, doc, display);
+        });
+    }
+
+    Server.OnEvent("session.tool.called").Connect((event) => {
+        const data = event && event.data;
+        if (!data || typeof data.id !== "string" || typeof data.sessionID !== "string") {
             return;
         }
-        clear(sessionId);
-        edits.set(sessionId, { doc, path });
-        changed.Fire();
-        Layout.OpenPanel("edits", { sessionId });
-    }
+        const session = routedFor(data.sessionID);
+        if (!session || !enabled.Get(session.id)) {
+            return;
+        }
+        const input = data.input && typeof data.input === "object" ? data.input : {};
+        const path = typeof input.path === "string" && input.path !== "" ? input.path : null;
+        const content = typeof input.content === "string" ? input.content : null;
+        const writes = typeof input.oldString === "string" || typeof input.newString === "string";
+        if (!path || (content === null && !writes)) {
+            return;
+        }
+        calls.set(data.id, { sessionId: session.id, path, content, before: readFile(path) });
+        while (calls.size > 128) {
+            calls.delete(calls.keys().next().value);
+        }
+    });
 
     Server.OnEvent("session.tool.success").Connect((event) => {
         const data = event && event.data;
@@ -91,14 +183,27 @@ module.exports = plugin.defineWindow((ctx) => {
             return;
         }
         const session = routedFor(data.sessionID);
-        if (!session || !enabled.Get(session.id)) {
+        if (!session) {
+            return;
+        }
+        const call = typeof data.id === "string" ? calls.get(data.id) : null;
+        if (typeof data.id === "string") {
+            calls.delete(data.id);
+        }
+        if (!enabled.Get(session.id)) {
             return;
         }
         const files = data.metadata && Array.isArray(data.metadata.files) ? data.metadata.files : [];
-        show(session.id, files);
+        if (showPatches(session.id, files)) {
+            return;
+        }
+        if (call && call.sessionId === session.id) {
+            showFromCall(session, call);
+        }
     });
 
     ctx.Disposing.Connect(() => {
+        calls.clear();
         for (const sessionId of [...edits.keys()]) {
             clear(sessionId);
         }
@@ -120,7 +225,6 @@ module.exports = plugin.defineWindow((ctx) => {
                     ]);
                 }
                 return ui.diffView({
-                    key: `follow-diff:${state.path}`,
                     diff: state.doc,
                     mode: "unified",
                     expand: true,
