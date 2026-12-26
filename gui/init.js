@@ -89,6 +89,34 @@ module.exports = plugin.defineWindow((ctx) => {
         });
     }
 
+    // Turn snapshot diff: map of workspace-relative file path to patch, or null when unavailable.
+    function fetchTurnDiff(sessionId) {
+        return new Promise((resolve) => {
+            task.spawn(async () => {
+                try {
+                    const res = await Server.RequestAsync(
+                        "GET",
+                        `/api/session/${Server.EncodeUri(sessionId)}/diff`
+                    );
+                    const list = res && res.ok && res.json && Array.isArray(res.json.data) ? res.json.data : null;
+                    if (!list) {
+                        resolve(null);
+                        return;
+                    }
+                    const map = new Map();
+                    for (const file of list) {
+                        if (file && typeof file.file === "string" && typeof file.patch === "string") {
+                            map.set(file.file, file.patch);
+                        }
+                    }
+                    resolve(map);
+                } catch {
+                    resolve(null);
+                }
+            });
+        });
+    }
+
     function showPatches(sessionId, files) {
         const patches = [];
         let path = "";
@@ -155,6 +183,27 @@ module.exports = plugin.defineWindow((ctx) => {
         });
     }
 
+    // Shell tools carry no file result: diff the session's turn snapshots around the call.
+    function showFromShell(session, call) {
+        const token = begin(session.id);
+        task.spawn(async () => {
+            const before = await call.diff;
+            const after = await fetchTurnDiff(call.sourceSessionId);
+            if (generations.get(session.id) !== token || !after || after.size === 0) {
+                return;
+            }
+            const changed = [];
+            for (const [file, patch] of after) {
+                if (!before || before.get(file) !== patch) {
+                    changed.push({ file, patch });
+                }
+            }
+            if (changed.length > 0) {
+                showPatches(session.id, changed);
+            }
+        });
+    }
+
     Server.OnEvent("session.tool.called").Connect((event) => {
         const data = event && event.data;
         if (!data || typeof data.id !== "string" || typeof data.sessionID !== "string") {
@@ -168,10 +217,22 @@ module.exports = plugin.defineWindow((ctx) => {
         const path = typeof input.path === "string" && input.path !== "" ? input.path : null;
         const content = typeof input.content === "string" ? input.content : null;
         const writes = typeof input.oldString === "string" || typeof input.newString === "string";
-        if (!path || (content === null && !writes)) {
+        const command = typeof input.command === "string" && input.command !== "" ? input.command : null;
+        if (!path && !command) {
             return;
         }
-        calls.set(data.id, { sessionId: session.id, path, content, before: readFile(path) });
+        if (path && (content !== null || writes)) {
+            calls.set(data.id, { sessionId: session.id, path, content, before: readFile(path) });
+        } else if (command) {
+            calls.set(data.id, {
+                sessionId: session.id,
+                sourceSessionId: data.sessionID,
+                command,
+                diff: fetchTurnDiff(data.sessionID),
+            });
+        } else {
+            return;
+        }
         while (calls.size > 128) {
             calls.delete(calls.keys().next().value);
         }
@@ -197,8 +258,20 @@ module.exports = plugin.defineWindow((ctx) => {
         if (showPatches(session.id, files)) {
             return;
         }
-        if (call && call.sessionId === session.id) {
+        if (!call || call.sessionId !== session.id) {
+            return;
+        }
+        if (call.command) {
+            showFromShell(session, call);
+        } else {
             showFromCall(session, call);
+        }
+    });
+
+    Server.OnEvent("session.tool.failed").Connect((event) => {
+        const data = event && event.data;
+        if (data && typeof data.id === "string") {
+            calls.delete(data.id);
         }
     });
 

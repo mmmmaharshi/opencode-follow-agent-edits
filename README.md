@@ -12,6 +12,7 @@ An OpenCode Desktop plugin that follows the agent's file edits live in the sessi
   - Native hunk layout, syntax highlighting, intraline diffs, file headers, and `+N -M` totals.
   - Built from the `files` metadata that file tools return with each result.
   - For file tools whose result has no patch (such as `write` in some hosts), snapshots the file before the tool runs and diffs before/after text.
+  - For shell commands, compares the session's turn snapshot diff before and after the command and shows the changed file patches.
   - Shows every file a multi-file tool call changed, starting at the first changed hunk.
 - **Scope**: follows edits in the routed session and its subagent sessions.
 - **Fully off when toggled off**: closes the Follow panel and releases its diff documents.
@@ -41,8 +42,8 @@ Requires OpenCode Desktop supporting plugin contract `1.22` (OpenCode 2.6.x).
 
 ## Limits
 
-- Follows file tools that take a `path` with `content`, `oldString`, or `newString`. Writes made only through shell commands or arbitrary scripts are not followed.
-- Fallback reads are workspace-confined; files outside the workspace need tool result metadata to show.
+- Shell edits rely on the server's turn snapshots, so they need a snapshot-capable workspace (Git) and only cover files inside it. If snapshots are unavailable, shell commands show nothing.
+- Follows file tools that take a `path` with `content`, `oldString`, or `newString`. Fallback reads are workspace-confined; files outside the workspace need tool result metadata to show.
 - Uses `Diff.FromPatch` and `Diff.FromFiles`, so host limits apply: 2 MiB per patch, 512 KiB and 10,000 lines per file for `FromFiles`, and 64 files per document. Oversized diffs are skipped.
 - No automated tests; built-in desktop plugins are verified by running the app.
 
