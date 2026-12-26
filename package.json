@@ -4,13 +4,17 @@
   "description": "OpenCode Desktop plugin that follows the agent's file edits in the side panel with animated diffs",
   "type": "module",
   "exports": {
+    "./server": "./server.js",
     "./gui-experimental": "./gui/plugin.toml"
   },
   "files": [
     "gui",
+    "server.js",
+    "shell-diff.js",
     "README.md"
   ],
   "dependencies": {
-    "@opencode/plugin": "latest"
+    "@opencode/plugin": "latest",
+    "diff": "^8.0.4"
   }
 }
