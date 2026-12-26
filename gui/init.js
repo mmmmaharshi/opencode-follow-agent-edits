@@ -143,6 +143,88 @@ module.exports = plugin.defineWindow((ctx) => {
         return true;
     }
 
+    function showFileDiffs(sessionId, files) {
+        if (files.length === 0) {
+            return false;
+        }
+        let doc;
+        try {
+            doc = Diff.FromFiles(files);
+        } catch (error) {
+            console.warn("Follow Agent: could not show diff", error);
+            return false;
+        }
+        begin(sessionId);
+        apply(sessionId, doc, files[0].path);
+        return true;
+    }
+
+    // Paths a shell command is likely to create, rewrite, or delete: explicit write targets
+    // and path-like strings in inline scripts (such as heredoc Python).
+    function shellPathCandidates(command) {
+        const out = [];
+        const seen = new Set();
+        const add = (raw) => {
+            if (typeof raw !== "string" || out.length >= 64) {
+                return;
+            }
+            let value = raw.trim();
+            if (
+                value.length < 2 ||
+                value.startsWith("&") ||
+                value.startsWith("/dev/") ||
+                value.startsWith("$") ||
+                value.startsWith("-") ||
+                value.startsWith("~") ||
+                /^[a-z][a-z0-9+.-]*:\/\//i.test(value)
+            ) {
+                return;
+            }
+            if (!seen.has(value)) {
+                seen.add(value);
+                out.push(value);
+            }
+        };
+        const pathLike = (value) => /[\\/]/.test(value) || /^\.[\w.-]+$/.test(value) || /\.[A-Za-z0-9]{1,10}$/.test(value);
+        for (const match of command.matchAll(/(^|[\s;|&(])(?:1?>>?)\s*("([^"]+)"|'([^']+)'|([^\s;|&<>()]+))/g)) {
+            add(match[3] || match[4] || match[5]);
+        }
+        for (const match of command.matchAll(/(?:^|[\s;|&(])tee\s+(?:-a\s+)?("([^"]+)"|'([^']+)'|([^\s;|&<>()]+))/g)) {
+            add(match[2] || match[3] || match[4]);
+        }
+        for (const match of command.matchAll(/(?:^|[\s;|&(])sed\s+-i(?:\.\w+)?\s+(.*)$/gm)) {
+            const parts = match[1].trim().split(/\s+/).filter(Boolean);
+            if (parts.length > 0) {
+                add(parts[parts.length - 1].replace(/^["']|["']$/g, ""));
+            }
+        }
+        for (const match of command.matchAll(/(?:^|[\s;|&(])(?:cp|mv)\s+(?:-[A-Za-z]+\s+)*(.*)$/gm)) {
+            const parts = match[1].trim().split(/\s+/).filter(Boolean);
+            if (parts.length >= 2) {
+                add(parts[parts.length - 1].replace(/^["']|["']$/g, ""));
+            }
+        }
+        for (const match of command.matchAll(/(?:^|[\s;|&(])rm\s+(?:-[A-Za-z]+\s+)*([^;\n|&]+)/g)) {
+            for (const token of match[1].match(/"[^"]+"|'[^']+'|[^\s;|&<>()]+/g) || []) {
+                add(token.replace(/^["']|["']$/g, ""));
+            }
+        }
+        for (const match of command.matchAll(/\b(?:open|Path|pathlib\.Path)\(\s*["']([^"']+)["']/g)) {
+            add(match[1]);
+        }
+        for (const match of command.matchAll(/(["'`])([^"'`\n]+)\1/g)) {
+            if (pathLike(match[2])) {
+                add(match[2]);
+            }
+        }
+        for (const match of command.matchAll(/(?:^|[\s;|&(])(?:touch|truncate\s+-s\s*\d+|mkdir)\s+([^;\n|&]+)/g)) {
+            for (const token of match[1].match(/"[^"]+"|'[^']+'|[^\s;|&<>()]+/g) || []) {
+                add(token.replace(/^["']|["']$/g, ""));
+            }
+        }
+        return out;
+    }
+
     // Tools without a patch in their result (such as `write`): diff the file against the
     // snapshot read when the tool was called.
     function showFromCall(session, call) {
@@ -183,18 +265,47 @@ module.exports = plugin.defineWindow((ctx) => {
         });
     }
 
-    // Shell tools carry no file result: diff the session's turn snapshots around the call.
+    // Shell tools carry no file result: diff command candidates before/after, then fall back to
+    // the session's turn snapshot diff for files the command text did not name.
     function showFromShell(session, call) {
         const token = begin(session.id);
         task.spawn(async () => {
-            const before = await call.diff;
-            const after = await fetchTurnDiff(call.sourceSessionId);
-            if (generations.get(session.id) !== token || !after || after.size === 0) {
+            const beforeDiff = await call.diff;
+            const afterDiff = await fetchTurnDiff(call.sourceSessionId);
+            const local = [];
+            const seen = new Set();
+            for (const candidate of call.files) {
+                const before = await candidate.before;
+                const after = await readFile(candidate.path);
+                if (before === after) {
+                    continue;
+                }
+                const display = Workspace.Relative(candidate.path, session.directory) || candidate.path;
+                if (seen.has(display)) {
+                    continue;
+                }
+                seen.add(display);
+                const file = { path: display, before: before === null ? "" : before, after: after === null ? "" : after };
+                if (before === null) {
+                    file.status = "added";
+                } else if (after === null) {
+                    file.status = "deleted";
+                }
+                local.push(file);
+            }
+            if (generations.get(session.id) !== token) {
+                return;
+            }
+            if (local.length > 0) {
+                showFileDiffs(session.id, local);
+                return;
+            }
+            if (!afterDiff || afterDiff.size === 0) {
                 return;
             }
             const changed = [];
-            for (const [file, patch] of after) {
-                if (!before || before.get(file) !== patch) {
+            for (const [file, patch] of afterDiff) {
+                if (!beforeDiff || beforeDiff.get(file) !== patch) {
                     changed.push({ file, patch });
                 }
             }
@@ -229,6 +340,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 sourceSessionId: data.sessionID,
                 command,
                 diff: fetchTurnDiff(data.sessionID),
+                files: shellPathCandidates(command).map((file) => ({ path: file, before: readFile(file) })),
             });
         } else {
             return;
